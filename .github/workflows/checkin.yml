@@ -2,251 +2,55 @@ name: 自动签到
 
 # 定时触发已停用（2026-12-21）：GitHub 免费 runner 的 schedule 排队延迟 4~5 小时，
 # 实际执行会落到凌晨 1~2 点，远晚于查寝时段，已改由本机 Windows 计划任务 SWU-Checkin-Daily 承担。
-# 如日后需要恢复定时，取消下面 schedule 段的注释；也可在 Actions 页面手动 Run workflow。
-# 停用方式：仓库 Actions → 自动签到 → Disable workflow
+# 本文件仅保留手动触发（workflow_dispatch），日后有需要可在 Actions 页面点 Run workflow。
+# 如需恢复定时，加回 schedule 段即可。
 
 on:
-  # schedule:
-  #   # 每天北京时间 21:15、21:45（UTC 13:15、13:45）
-  #   - cron: '15 13 * * *'
-  #   - cron: '45 13 * * *'
-  workflow_dispatch:  # 允许手动触发
+  workflow_dispatch:
 
 jobs:
   checkin:
     runs-on: ubuntu-latest
-    strategy:
-      # 多账号并行执行，失败不影响其他账号
-      fail-fast: false
-      matrix:
-        account:
-          - name: "账号1"
-            username_secret: SWU_USERNAME
-            password_secret: SWU_PASSWORD
-          # 如需添加更多账号，取消下面的注释并配置对应的 Secrets
-          # - name: "账号2"
-          #   username_secret: SWU_USERNAME_2
-          #   password_secret: SWU_PASSWORD_2
-          # - name: "账号3"
-          #   username_secret: SWU_USERNAME_3
-          #   password_secret: SWU_PASSWORD_3
-    
-    name: 签到 - ${{ matrix.account.name }}
-    
+    timeout-minutes: 15
     steps:
       - name: 检出代码
         uses: actions/checkout@v4
-      
+
       - name: 设置 Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.13'
           cache: 'pip'
-      
+
       - name: 安装依赖
         run: |
-          echo "========================================="
-          echo "开始安装依赖..."
-          echo "========================================="
-          pip install --upgrade pip
-          pip install -e .
-          echo ""
-          echo "✅ 依赖安装完成"
-          echo ""
-      
+          python -m pip install --upgrade pip
+          python -m pip install -e .
+
       - name: 执行签到
         id: checkin
+        continue-on-error: true
         env:
-          SWUDK_USERNAME: ${{ secrets[matrix.account.username_secret] }}
-          SWUDK_PASSWORD: ${{ secrets[matrix.account.password_secret] }}
-          # 瞬时失败自动重试：总尝试 3 次，首次等待 8 秒后指数退避
+          SWUDK_USERNAME: ${{ secrets.SWU_USERNAME }}
+          SWUDK_PASSWORD: ${{ secrets.SWU_PASSWORD }}
           SWUDK_MAX_ATTEMPTS: "3"
           SWUDK_RETRY_DELAY: "8"
         run: |
-          echo "========================================="
-          echo "开始执行签到任务"
-          echo "账号名称: ${{ matrix.account.name }}"
-          echo "时间: $(TZ='Asia/Shanghai' date '+%Y-%m-%d %H:%M:%S')"
-          if [ -n "$SWUDK_USERNAME" ]; then
-            # 短账号禁止显示首尾字符，避免首尾片段重叠后泄露完整账号
-            masked_username="****"
-            if [ "${#SWUDK_USERNAME}" -ge 8 ]; then
-              masked_username="${SWUDK_USERNAME:0:2}****${SWUDK_USERNAME: -2}"
-            fi
-            echo "账号: $masked_username"
-          else
-            echo "⚠️  账号未配置（Secret: ${{ matrix.account.username_secret }}）"
-          fi
-          echo "========================================="
-          echo ""
-          
+          echo "北京时间: $(TZ='Asia/Shanghai' date '+%Y-%m-%d %H:%M:%S')"
           if [ -z "$SWUDK_USERNAME" ] || [ -z "$SWUDK_PASSWORD" ]; then
-            echo "❌ 账号或密码未配置，跳过签到"
-            echo "请在 GitHub Secrets 中配置："
-            echo "  - ${{ matrix.account.username_secret }}"
-            echo "  - ${{ matrix.account.password_secret }}"
-            echo "status_code=CONFIG_ERROR" >> "$GITHUB_OUTPUT"
-            echo "status_msg=账号或密码未配置" >> "$GITHUB_OUTPUT"
-            echo "full_result=账号或密码未配置" >> "$GITHUB_OUTPUT"
-            echo "exit_code=1" >> "$GITHUB_OUTPUT"
+            echo "::error::未配置 SWU_USERNAME / SWU_PASSWORD"
             exit 1
           fi
-          
-          # main() 对签到异常状态返回 1；关闭 errexit，确保仍能读取并解析结果
           set +e
-          python -m check_in > checkin_result.txt 2>&1
-          exit_code=$?
+          python -m check_in > result.txt 2>&1
+          code=$?
           set -e
-          
-          echo ""
-          echo "========================================="
-          echo "签到结果"
-          echo "========================================="
-          cat checkin_result.txt
-          echo ""
-          
-          # 提取返回码和消息
-          result_line=$(cat checkin_result.txt | tail -1)
-          status_code=$(echo "$result_line" | grep -oP '\[\K[0-9]+(?=\])
-          status_msg=$(echo "$result_line" | grep -oP '\] \K.*')
-          
-          echo "status_code=$status_code" >> $GITHUB_OUTPUT
-          echo "status_msg=$status_msg" >> $GITHUB_OUTPUT
-          echo "full_result=$result_line" >> $GITHUB_OUTPUT
-          echo "exit_code=$exit_code" >> $GITHUB_OUTPUT
-          
-          echo "========================================="
-          echo "状态码: $status_code"
-          echo "状态信息: $status_msg"
-          echo "退出码: $exit_code"
-          echo "========================================="
-          
-          # 1=成功, 2=已签到；其余状态已在脚本内重试，仍失败才告警
-          if [ "$status_code" != "1" ] && [ "$status_code" != "2" ]; then
-            echo ""
-            echo "⚠️  多次重试后仍异常，准备发送通知邮件"
+          cat result.txt
+          last=$(tail -1 result.txt)
+          echo "status=$last" >> "$GITHUB_STEP_SUMMARY"
+          if echo "$last" | grep -qE '^\[[12]\]'; then
+            echo "✅ 签到完成：$last"
+          else
+            echo "::error::签到异常：$last"
             exit 1
           fi
-          
-          echo ""
-          echo "✅ 签到正常完成"
-        continue-on-error: true
-
-      - name: 格式化执行时间
-        id: format_time
-        if: always()
-        run: |
-          echo "beijing_time=$(TZ='Asia/Shanghai' date '+%Y-%m-%d %H:%M:%S')" >> "$GITHUB_OUTPUT"
-
-      - name: 检查邮件通知配置
-        id: mail_config
-        if: always()
-        env:
-          MAIL_SERVER: ${{ secrets.MAIL_SERVER }}
-          MAIL_PORT: ${{ secrets.MAIL_PORT }}
-          MAIL_USERNAME: ${{ secrets.MAIL_USERNAME }}
-          MAIL_PASSWORD: ${{ secrets.MAIL_PASSWORD }}
-          NOTIFY_EMAIL: ${{ secrets.NOTIFY_EMAIL }}
-        run: |
-          required_vars=(MAIL_SERVER MAIL_PORT MAIL_USERNAME MAIL_PASSWORD NOTIFY_EMAIL)
-          missing_vars=()
-
-          for variable_name in "${required_vars[@]}"; do
-            if [ -z "${!variable_name:-}" ]; then
-              missing_vars+=("$variable_name")
-            fi
-          done
-
-          if [ "${#missing_vars[@]}" -gt 0 ]; then
-            missing_text=$(IFS=', '; echo "${missing_vars[*]}")
-            echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "missing=$missing_text" >> "$GITHUB_OUTPUT"
-            echo "::warning::邮件通知配置不完整，已跳过发送。缺少: $missing_text"
-            echo ""
-            echo "⚠️ 邮件通知未发送：配置不完整"
-            echo "缺少配置: $missing_text"
-            echo "请进入 GitHub 仓库 Settings → Secrets and variables → Actions，补齐以上 Secret。"
-            echo "签到结果仍以本次运行的状态码和 Actions 日志为准。"
-          else
-            echo "configured=true" >> "$GITHUB_OUTPUT"
-            echo "missing=" >> "$GITHUB_OUTPUT"
-            echo "✅ 邮件通知配置检查通过"
-          fi
-
-      - name: 发送通知邮件
-        id: send_mail
-        if: always() && steps.checkin.outputs.status_code != '1' && steps.checkin.outputs.status_code != '2' && steps.mail_config.outputs.configured == 'true'
-        continue-on-error: true
-        uses: dawidd6/action-send-mail@v3
-        with:
-          server_address: ${{ secrets.MAIL_SERVER }}
-          server_port: ${{ secrets.MAIL_PORT }}
-          username: ${{ secrets.MAIL_USERNAME }}
-          password: ${{ secrets.MAIL_PASSWORD }}
-          subject: '⚠️ SWU 查寝打卡｜${{ matrix.account.name }}｜${{ steps.checkin.outputs.status_msg }}'
-          to: ${{ secrets.NOTIFY_EMAIL }}
-          from: ${{ secrets.MAIL_USERNAME }}
-          body: |
-            SWU 查寝打卡
-
-            自动签到异常通知
-            ====================
-
-            账号：${{ matrix.account.name }}
-            状态码：${{ steps.checkin.outputs.status_code }}
-            状态信息：${{ steps.checkin.outputs.status_msg }}
-            执行时间：${{ steps.format_time.outputs.beijing_time }} (北京时间)
-
-            本次脚本已完成自动重试。完整结果：
-            ${{ steps.checkin.outputs.full_result }}
-
-            状态码说明：
-            [0] 今日无签到记录
-            [1] 签到成功
-            [2] 已签到
-            [3] 登录失败，请检查账号密码 Secret
-            [4] 网络错误或数据异常
-            [5] 请假期间无需签到
-            [CONFIG_ERROR] 运行配置不完整
-
-            查看 Actions 日志：
-            ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-
-      - name: 邮件通知结果
-        if: always() && steps.checkin.outputs.status_code != '1' && steps.checkin.outputs.status_code != '2'
-        run: |
-          if [ "${{ steps.mail_config.outputs.configured }}" != "true" ]; then
-            echo "⚠️ 邮件通知未发送：邮件配置不完整"
-            echo "缺少配置: ${{ steps.mail_config.outputs.missing }}"
-          elif [ "${{ steps.send_mail.outcome }}" != "success" ]; then
-            echo "⚠️ 邮件通知发送失败：请检查 SMTP 服务器、端口、邮箱账号和授权码"
-            echo "签到结果不受邮件发送失败影响，详细 SMTP 错误请查看上一步日志"
-          else
-            echo "✅ 异常通知邮件已发送"
-          fi
-
-      - name: 最终状态检查
-        if: always()
-        run: |
-          echo ""
-          echo "========================================="
-          echo "任务执行完成 - ${{ matrix.account.name }}"
-          echo "========================================="
-          echo "状态码: ${{ steps.checkin.outputs.status_code }}"
-          echo "状态信息: ${{ steps.checkin.outputs.status_msg }}"
-          
-          if [ "${{ steps.checkin.outputs.status_code }}" = "1" ]; then
-            echo "✅ 签到成功"
-          elif [ "${{ steps.checkin.outputs.status_code }}" = "2" ]; then
-            echo "✅ 已签到，无需重复"
-          else
-            echo "⚠️ 签到任务异常"
-            if [ "${{ steps.mail_config.outputs.configured }}" = "true" ] && [ "${{ steps.send_mail.outcome }}" = "success" ]; then
-              echo "✅ 异常通知邮件已发送"
-            elif [ "${{ steps.mail_config.outputs.configured }}" != "true" ]; then
-              echo "⚠️ 邮件通知未发送：配置不完整"
-            else
-              echo "⚠️ 邮件通知发送失败，请检查 SMTP 配置"
-            fi
-          fi
-          echo "========================================="
