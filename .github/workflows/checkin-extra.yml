@@ -1,16 +1,15 @@
 name: 自动签到（晚间补签档）
 
-# 原 workflow 只在 21:15 / 21:45 触发，任务发布晚或排队延迟就会漏签
-# 本 workflow 追加 4 个晚间档位，重复执行时脚本会返回「已签到」(状态码 2)，不会重复提交
-# 停用方式：Actions → 自动签到（晚间补签档） → Disable workflow
+# 定时触发已停用（2026-12-21）：GitHub 免费 runner 的 schedule 排队延迟 4~5 小时，
+# 实际执行会落到凌晨，远晚于查寝时段，已改由本机 Windows 计划任务 SWU-Checkin-Daily 承担。
+# 如日后需要恢复定时，取消下面 schedule 段的注释即可，或直接在 Actions 页面手动 Run workflow。
 
 on:
-  schedule:
-    # 北京时间 21:10 / 21:40 / 22:10 / 22:40
-    - cron: '10 13 * * *'
-    - cron: '40 13 * * *'
-    - cron: '10 14 * * *'
-    - cron: '40 14 * * *'
+  # schedule:
+  #   - cron: '10 13 * * *'
+  #   - cron: '40 13 * * *'
+  #   - cron: '10 14 * * *'
+  #   - cron: '40 14 * * *'
   workflow_dispatch:
 
 jobs:
