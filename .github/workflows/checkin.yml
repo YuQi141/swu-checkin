@@ -1,14 +1,15 @@
 name: 自动签到
 
+# 定时触发已停用（2026-12-21）：GitHub 免费 runner 的 schedule 排队延迟 4~5 小时，
+# 实际执行会落到凌晨 1~2 点，远晚于查寝时段，已改由本机 Windows 计划任务 SWU-Checkin-Daily 承担。
+# 如日后需要恢复定时，取消下面 schedule 段的注释；也可在 Actions 页面手动 Run workflow。
 # 停用方式：仓库 Actions → 自动签到 → Disable workflow
-# GitHub 官方禁用 workflow 后，定时任务和手动触发都会停止
 
 on:
-  schedule:
-    # 每天北京时间 21:15、21:45（UTC 13:15、13:45）
-    # 避开整点高峰，并通过第二次执行降低 GitHub Actions 排队延迟造成的漏打卡概率
-    - cron: '15 13 * * *'
-    - cron: '45 13 * * *'
+  # schedule:
+  #   # 每天北京时间 21:15、21:45（UTC 13:15、13:45）
+  #   - cron: '15 13 * * *'
+  #   - cron: '45 13 * * *'
   workflow_dispatch:  # 允许手动触发
 
 jobs:
@@ -106,7 +107,7 @@ jobs:
           
           # 提取返回码和消息
           result_line=$(cat checkin_result.txt | tail -1)
-          status_code=$(echo "$result_line" | grep -oP '\[\K[0-9]+(?=\])')
+          status_code=$(echo "$result_line" | grep -oP '\[\K[0-9]+(?=\])
           status_msg=$(echo "$result_line" | grep -oP '\] \K.*')
           
           echo "status_code=$status_code" >> $GITHUB_OUTPUT
@@ -210,66 +211,6 @@ jobs:
 
             查看 Actions 日志：
             ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          html_body: |
-            <!doctype html>
-            <html lang="zh-CN">
-            <head>
-              <meta charset="UTF-8">
-              <meta name="viewport" content="width=device-width, initial-scale=1.0">
-              <title>SWU 查寝打卡异常通知</title>
-            </head>
-            <body style="margin:0;padding:0;background:#f8fafc;color:#475569;font-family:'Segoe UI','Microsoft YaHei',Arial,sans-serif;">
-              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f8fafc;margin:0;padding:32px 12px;">
-                <tr>
-                  <td align="center">
-                    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:620px;border-collapse:collapse;">
-                      <tr>
-                        <td style="padding:0 4px 16px;text-align:left;">
-                          <span style="color:#0f172a;font-size:18px;font-weight:700;">SWU 查寝打卡</span>
-                        </td>
-                      </tr>
-                      <tr>
-                        <td style="border:1px solid #e2e8f0;border-radius:10px;background:#ffffff;padding:32px 28px;">
-                          <div style="color:#2563eb;font-size:11px;line-height:1.4;font-weight:700;letter-spacing:1.2px;margin-bottom:10px;">自动签到通知</div>
-                          <h1 style="margin:0;color:#0f172a;font-size:23px;line-height:1.4;font-weight:700;">签到任务需要关注</h1>
-                          <div style="height:2px;width:40px;background:#2563eb;margin:18px 0 22px;"></div>
-
-                          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;margin-bottom:22px;">
-                            <tr>
-                              <td style="padding:0 0 12px;color:#64748b;font-size:13px;width:92px;">账号</td>
-                              <td style="padding:0 0 12px;color:#0f172a;font-size:14px;font-weight:600;">${{ matrix.account.name }}</td>
-                            </tr>
-                            <tr>
-                              <td style="padding:0 0 12px;color:#64748b;font-size:13px;">状态码</td>
-                              <td style="padding:0 0 12px;color:#0f172a;font-size:14px;font-weight:600;">${{ steps.checkin.outputs.status_code }}</td>
-                            </tr>
-                            <tr>
-                              <td style="padding:0;color:#64748b;font-size:13px;">状态信息</td>
-                              <td style="padding:0;color:#0f172a;font-size:14px;font-weight:600;">${{ steps.checkin.outputs.status_msg }}</td>
-                            </tr>
-                          </table>
-
-                          <div style="padding:16px;border-radius:8px;background:#eff6ff;border:1px solid #dbeafe;color:#1e3a8a;font-size:14px;line-height:1.75;">
-                              脚本已完成自动重试。详细日志请点击下方按钮查看。
-                          </div>
-
-                          <div style="margin-top:24px;text-align:center;">
-                            <a href="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" style="display:inline-block;padding:11px 18px;border-radius:7px;background:#2563eb;color:#ffffff;text-decoration:none;font-size:14px;font-weight:700;">查看 Actions 日志</a>
-                          </div>
-                        </td>
-                      </tr>
-                      <tr>
-                        <td style="padding:20px 4px 0;text-align:center;color:#64748b;font-size:13px;line-height:1.7;">
-                          <div>此邮件由 SWU 查寝打卡自动发送</div>
-                          <div>如果任务已经恢复正常，可以忽略本邮件。</div>
-                        </td>
-                      </tr>
-                    </table>
-                  </td>
-                </tr>
-              </table>
-            </body>
-            </html>
 
       - name: 邮件通知结果
         if: always() && steps.checkin.outputs.status_code != '1' && steps.checkin.outputs.status_code != '2'
